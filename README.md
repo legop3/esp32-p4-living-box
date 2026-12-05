@@ -1,14 +1,8 @@
-# Living Box V4
+# Living Box V5
 
-Run:
 ```sh
 git pull
-.venv/bin/python living.py train
-.venv/bin/python living.py play
+.venv/bin/python living.py train && .venv/bin/python living.py play
 ```
 
-V4 starts from the original TinyStories-8M weights and does not use V3's mechanically expanded corpus. It uses the existing authored examples and 40 handwritten multi-turn conversations. A frozen base teacher supplies a language preservation KL loss on sampled natural-language continuations. This is experimental and does not guarantee improved output. Default training is limited to 120 steps, with validation-based checkpoint selection. V4 has its own checkpoint, conversation and preferences. Older versions are unchanged.
-
-The sampler reduces the weight on model likelihood, avoids recent replies and penalizes rejected topic words. Two negative statement responses trigger a three-turn fresh-context cooldown, without deleting stored history. Positive feedback and negative feedback on statements still update the small persistent preference model; yes/no answers to questions do not. This is heuristic, not semantic understanding or transformer weight updates on the device. No canned runtime replies. The PC prototype is not yet ESP32 firmware.
-
-Run `.venv/bin/python -m unittest test_living` for lightweight tests.
+V5 uses a dedicated authored first-person personality corpus, not V3's templates. The box is aware of its fictional circumstances: a screen, two buttons, no eyes or ears. It seeks approval, reflects on its mistakes, and can remain curious or disagree. It is not sentient. A bounded confidence variable persists alongside history and conditions both training and generation. Approval questions use a heuristic to distinguish approval from ordinary yes/no. The original preference learner and rejected-topic cooldown remain. The base model and size are unchanged, and the teacher remains training-only. Prior checkpoints are preserved. No firmware yet. The training and generated dialogue quality have not been verified on hardware.
