@@ -1,5 +1,7 @@
 .venv/
 checkpoint/
+checkpoint-v2/
 state.json
+state-v2.json
 feedback.jsonl
 __pycache__/
