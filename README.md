@@ -1,13 +1,3 @@
-# ESP32-P4 Living Box
+# Living Box V3
 
-A strange little offline language-model creature with two buttons. Positive means yes or approval; negative means no or disagreement. It can also disagree and think independently. No canned runtime dialogue.
-
-## Run
-
-```sh
-bash setup.sh
-.venv/bin/python living.py train
-.venv/bin/python living.py play
-```
-
-V2 starts from pretrained TinyStories-8M, saves the best validation checkpoint to checkpoint-v2, and uses a separate state-v2.json so old repetitive conversations do not contaminate it. Do not resume V1. Training defaults to 125 steps with early stopping. The 8M model is the verified public baseline; play requires a trained checkpoint. Play accepts +, -, Enter (idle), q; --temperature adjusts sampling. Feedback is logged, not used for live weight updates. The synthetic dataset is still small and held-out loss is only a rough indicator of generalization. No hardware export or firmware yet.
+Run `bash setup.sh` once, then `.venv/bin/python living.py train` and `.venv/bin/python living.py play`. V3 uses a fresh checkpoint and state; older versions are preserved. Training uses the proven TinyStories-8M base (19.7M actual parameters), original hand-written examples and compositional multi-turn exercises, with held-out topic families and early stopping. Generated exercises are repetitive by construction; they teach interaction structure, not thousands of independent creative ideas. The simulator samples six candidates and ranks them by model likelihood, novelty and learned preferences. Positive/negative after a question are treated as yes/no, after a statement as reward/punishment. This heuristic is imperfect. A persistent bounded linear model learns word and style preferences; it does not change transformer weights. No extra buttons. Enter is idle. Delete preferences-v3.json to reset learned preferences. Run `.venv/bin/python -m unittest test_living` for lightweight tests. Firmware and quantization remain future work.
