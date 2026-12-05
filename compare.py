@@ -141,6 +141,9 @@ def run(key,args):
         if c=="q": break
 
 def main():
+    import transformers
+    if not hasattr(transformers, 'TokenizersBackend'):
+        raise SystemExit("Transformers v5 required. Run: .venv/bin/python -m pip install --upgrade 'transformers>=5.6,<6'")
     p=argparse.ArgumentParser()
     p.add_argument("mode",choices=["bench","play"])
     p.add_argument("--model",choices=["all",*MODELS],default="all")
