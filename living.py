@@ -4,14 +4,14 @@ import random
 import re
 import math
 from feedback import Preferences
-from corpus import build_corpus
+from natural_dialogue import dialogues, topic_words, rejected_context, overlap
 from collections import Counter
 from pathlib import Path
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 ROOT = Path(__file__).resolve().parent
-CKPT = ROOT / "checkpoint-v3"
+CKPT = ROOT / "checkpoint-v4"
 BASE = "roneneldan/TinyStories-8M"
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 CONTEXT = 384
@@ -47,19 +47,36 @@ def train(args):
     tok,model = load(str(CKPT) if args.resume else args.base)
     print("Device:", DEVICE, "parameters:",sum(p.numel() for p in model.parameters()),flush=True)
     rows = [json.loads(s) for s in (ROOT/"examples.jsonl").read_text().splitlines() if s.strip()]
-    extra, heldout = build_corpus()
+    extra, heldout = dialogues()
     random.shuffle(rows)
-    val = rows[:12] + heldout
-    rows = rows[12:] + extra
+    val = rows[:16] + heldout
+    rows = rows[16:] + extra
     print(f"Training examples: {len(rows)}, validation: {len(val)}", flush=True)
+    # Keep a frozen copy of the original language model for language-preserving replay.
+    teacher = AutoModelForCausalLM.from_pretrained(args.base).to(DEVICE).eval()
+    for param in teacher.parameters():
+        param.requires_grad_(False)
+    replay = []
+    seeds = ["I woke up and looked out the window.", "One day, a little girl found a strange box.", "I had a funny dream last night.", "The little robot sat on the table.", "Once there was a bird who wanted to fly.", "I wonder what would happen if", "A boy walked into the garden.", "I thought about my favorite things.", "There was a tiny house in the woods.", "The sky was dark and the wind was cold.", "I have a story to tell.", "My friend and I found something unusual."]
+    with torch.no_grad():
+        for seed in seeds:
+            ids = tok.encode(seed,return_tensors="pt").to(DEVICE)
+            out = teacher.generate(ids,attention_mask=torch.ones_like(ids),max_new_tokens=80,do_sample=True,temperature=0.85,top_p=0.95,num_return_sequences=4,pad_token_id=tok.pad_token_id)
+            replay.extend(x.detach().cpu() for x in out if x.numel()>8)
     best = float("inf")
     stale = 0
     opt = torch.optim.AdamW(model.parameters(),lr=args.lr)
     model.train()
     for step in range(1,args.steps+1):
         opt.zero_grad(set_to_none=True)
-        loss = model(**batch(random.choices(rows,k=args.batch),tok)).loss
-        loss.backward()
+        loss = model(**batch(random.sample(rows,k=min(args.batch,len(rows))),tok)).loss
+        # Distill the base distribution on its own natural language, not the dialogue templates.
+        r = random.choice(replay).unsqueeze(0).to(DEVICE)
+        with torch.no_grad():
+            target = teacher(r).logits[:,:-1].float().softmax(dim=-1)
+        actual = model(r).logits[:,:-1].float().log_softmax(dim=-1)
+        preserve = torch.nn.functional.kl_div(actual,target,reduction="none").sum(-1).mean()
+        (loss + args.preserve*preserve).backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(),1.0)
         opt.step()
         if step==1 or step%25==0 or step==args.steps:
@@ -79,15 +96,17 @@ def train(args):
                     break
 
 @torch.inference_mode()
-def generate(tok,model,history,temperature=0.72,preferences=None):
-    ids = tok.encode(prompt(history),add_special_tokens=False,return_tensors="pt").to(DEVICE)[:,-(CONTEXT-64):]
+def generate(tok,model,history,temperature=0.80,preferences=None,avoid=None,fresh=False):
+    avoid = set(avoid or ())
+    context = rejected_context(history) if fresh else history
+    ids = tok.encode(prompt(context),add_special_tokens=False,return_tensors="pt").to(DEVICE)[:,-(CONTEXT-64):]
     recent = {x[5:].strip().casefold() for x in history if x.startswith("Box: ")}
     candidates = []
-    for _ in range(6):
-        out = model.generate(ids,attention_mask=torch.ones_like(ids),max_new_tokens=64,min_new_tokens=4,do_sample=True,temperature=temperature,top_p=0.90,top_k=40,repetition_penalty=1.10,no_repeat_ngram_size=3,pad_token_id=tok.pad_token_id,eos_token_id=tok.eos_token_id)
+    for _ in range(5):
+        out = model.generate(ids,attention_mask=torch.ones_like(ids),max_new_tokens=64,min_new_tokens=4,do_sample=True,temperature=temperature,top_p=0.93,top_k=50,repetition_penalty=1.12,no_repeat_ngram_size=3,pad_token_id=tok.pad_token_id,eos_token_id=tok.eos_token_id)
         reply = tok.decode(out[0,ids.shape[1]:],skip_special_tokens=True)
         reply = re.split(r"\n|Box:|Input:",reply)[0].strip()
-        if reply and reply.casefold() not in recent:
+        if reply and len(reply.split()) >= 3 and reply.casefold() not in recent:
             candidates.append(reply)
 
     if not candidates:
@@ -100,21 +119,34 @@ def generate(tok,model,history,temperature=0.72,preferences=None):
         labels[:,:ids.shape[1]] = -100
         quality = -model(full,labels=labels).loss.item()
         novelty = -max((len(set(reply.lower().split()) & set(x.lower().split())) / max(1,len(set(reply.lower().split()) | set(x.lower().split()))) for x in recent),default=0)
-        return quality + 0.5*novelty + (preferences.score(reply) if preferences else 0)
-    return max(candidates,key=score)
+        return 0.25*quality + 1.25*novelty + (preferences.score(reply) if preferences else 0) - 2.0*len(topic_words(reply)&avoid) - 0.35*overlap(reply,recent)
+    clean = [r for r in candidates if not (topic_words(r)&avoid)]
+    if fresh and avoid and not clean:
+        return ""
+    return max(clean or candidates,key=score)
 
 def play(args):
     if not (CKPT / "config.json").exists():
-        raise SystemExit("No trained V3 checkpoint. Run living.py train first.")
+        raise SystemExit("No trained V4 checkpoint. Run living.py train first.")
     tok,model=load(str(CKPT))
     model.eval()
-    path=ROOT/"state-v3.json"
-    preferences=Preferences(ROOT/"preferences-v3.json")
+    path=ROOT/"state-v4.json"
+    preferences=Preferences(ROOT/"preferences-v4.json")
     history=json.loads(path.read_text()) if path.exists() else []
     event="boot"
+    rejected=[]
+    negative_streak=0
+    cooldown=0
     while True:
         history.append("Input: "+event)
-        reply=generate(tok,model,history,args.temperature,preferences)
+        avoid=set().union(*(topic_words(x) for x in rejected)) if rejected else set()
+        reply=generate(tok,model,history,args.temperature,preferences,avoid if cooldown else None,cooldown>0)
+        if not reply and cooldown:
+            reply=generate(tok,model,history,args.temperature,preferences,avoid,True)
+        if cooldown:
+            cooldown-=1
+            if not cooldown:
+                rejected.clear()
         print("\nBox:",reply or "(empty generation)")
         if reply:
             history.append("Box: "+reply)
@@ -127,6 +159,14 @@ def play(args):
             if choice in ("+","-","","q"): break
         if choice=="q": break
         event={"+":"positive","-":"negative","":"idle"}[choice]
+        if choice=="-" and reply and not reply.rstrip().endswith("?"):
+            negative_streak+=1
+            rejected.append(reply)
+            rejected=rejected[-4:]
+            if negative_streak>=2:
+                cooldown=3
+        elif choice=="+":
+            negative_streak=0
         # A yes/no answer to a question is not automatically a reward.
         if choice in ("+","-") and reply and not reply.rstrip().endswith("?"):
             preferences.update(reply,1 if choice=="+" else -1)
@@ -138,12 +178,13 @@ if __name__=="__main__":
     sub=parser.add_subparsers(dest="command",required=True)
     t=sub.add_parser("train")
     t.add_argument("--base",default=BASE)
-    t.add_argument("--steps",type=int,default=600)
+    t.add_argument("--steps",type=int,default=120)
     t.add_argument("--batch",type=int,default=4)
-    t.add_argument("--lr",type=float,default=3e-5)
+    t.add_argument("--lr",type=float,default=2e-5)
     t.add_argument("--resume",action="store_true")
+    t.add_argument("--preserve",type=float,default=1.0)
     p=sub.add_parser("play")
     p.add_argument("--base",default=BASE)
-    p.add_argument("--temperature",type=float,default=0.72)
+    p.add_argument("--temperature",type=float,default=0.80)
     args=parser.parse_args()
     {"train":train,"play":play}[args.command](args)
