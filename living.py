@@ -9,7 +9,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 ROOT = Path(__file__).resolve().parent
 CKPT = ROOT / "checkpoint-v2"
-BASE = "roneneldan/TinyStories-15M"
+BASE = "roneneldan/TinyStories-8M"
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 CONTEXT = 256
 
@@ -88,7 +88,9 @@ def generate(tok,model,history,temperature=1.0):
     return max(candidates,key=len,default="")
 
 def play(args):
-    tok,model=load(str(CKPT) if CKPT.exists() else args.base)
+    if not (CKPT / "config.json").exists():
+        raise SystemExit("No trained V2 checkpoint. Run living.py train first.")
+    tok,model=load(str(CKPT))
     model.eval()
     path=ROOT/"state-v2.json"
     history=json.loads(path.read_text()) if path.exists() else []
