@@ -8,3 +8,5 @@ __pycache__/
 comparison.json
 compare-state-*.json
 compare-preferences-*.json
+
+custom-work/
