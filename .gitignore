@@ -4,3 +4,7 @@ state*.json
 preferences*.json
 feedback.jsonl
 __pycache__/
+
+comparison.json
+compare-state-*.json
+compare-preferences-*.json
