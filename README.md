@@ -21,3 +21,15 @@ If TokenizersBackend is missing, upgrade the existing environment with `.venv/bi
 ## Custom model (new experiment)
 
 See [CUSTOM.md](CUSTOM.md) for the separate from-scratch training pipeline and instructions. Do not tune until the base language samples are coherent.
+
+## Mood-driven creature (new)
+
+Reuse the existing custom-work/base checkpoint and tokenizer; no preparation or pretraining required.
+
+```sh
+.venv/bin/python mood.py tune
+.venv/bin/python mood.py sample
+.venv/bin/python mood.py play --show-mood
+```
+
+This experiment is not a chatbot. Buttons change a bounded persistent mood value; Enter gently returns it toward neutral. Every thought is generated from a mood token alone, without feeding previous thoughts back into the transformer. Recent thoughts are retained only to avoid exact repeats. The model weights are unchanged during play. There are 120 independently authored short thought examples, balanced across three moods, with a held-out split. This small corpus may still overfit; use sample to inspect mood differences and novelty before judging success. The existing vocabulary's confidence tokens are reused as mood tokens, so the architecture and flash requirements do not grow. The mood checkpoint and state are separate from the previous experiments. No P4 runtime/export yet. No actual emotions or consciousness are implied.
